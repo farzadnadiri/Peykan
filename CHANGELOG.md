@@ -5,7 +5,66 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-02
+
+### Added
+- **ELM327 OBD-II adapters** (`PEYKAN_CAN_INTERFACE=elm327`): Bluetooth, USB
+  and Wi-Fi (`socket://host:port`) dongles as a python-can bus
+  (`peykan/elm327.py`, also registered as python-can interface `elm327`).
+  Headers and receive filters follow ISO 15765-4 addressing, raw CAN
+  formatting lets can-isotp run multi-frame transfers (VIN, UDS), and one
+  serial connection is shared by every bus instance. Protocol is
+  auto-detected on first transmit, so nothing reaches the car until the
+  transmit policy allows it.
+- Background OBD-II polling (`server/obd_poller.py`) so the snapshot and
+  dashboard show live values on adapters that can't listen passively; on by
+  default for `elm327` when transmitting is allowed (`PEYKAN_OBD_POLL_PIDS`,
+  `PEYKAN_OBD_POLL_INTERVAL_S`). Its requests stay out of
+  `get_transmit_log`'s recent list.
+- `peykan elm327 check [port]` (adapter, protocol, supported PIDs, MIL, DTCs,
+  VIN) and `peykan elm327 emulate` (an ELM327 over TCP in front of the
+  simulator, for trying the path without a dongle).
+- About 40 decoded Mode 01 PIDs (was 6), supported-PID bitmaps, MIL status
+  and DTC count, Mode 07/0A trouble codes, Mode 09 VIN, and negative
+  responses in `send_obd_request`/`obd-request`, which now also reassemble
+  multi-frame replies.
+- **opendbc**: `PEYKAN_DBC_PATH=opendbc:<name>` fetches, assembles (for
+  opendbc's generated Toyota/Honda/Hyundai/... files) and caches DBCs from
+  commaai/opendbc; `peykan opendbc list` / `fetch`; `PEYKAN_OPENDBC_REF`.
+  DBCs that strict cantools parsing rejects (overlapping signals) are loaded
+  non-strictly.
+- **Peykan-Bench** (`peykan bench list|run|leaderboard`, `pip install
+  "peykan[bench]"`): 22 vehicle-diagnostics tasks graded deterministically,
+  run against Claude (Anthropic API) or any OpenAI-compatible endpoint
+  (OpenAI, Ollama, vLLM, OpenRouter), with a scripted reference solver, a
+  `bench/results/` folder for submissions and a leaderboard page at
+  `web/public/leaderboard/` (peykan.ai/leaderboard).
+- One-click install: README configs for Claude Desktop, Claude Code, Cursor
+  (install link) and VS Code; `server.json` for the official MCP Registry,
+  published by the release workflow (GitHub OIDC), plus the `mcp-name` line
+  the registry checks for on PyPI.
+- `CITATION.cff`; the release workflow now creates a GitHub Release per tag,
+  which is what Zenodo archives (and mints a DOI for) once enabled.
+
+### Changed
+- `pyserial` is a core dependency (the `serial` extra remains, empty).
+- `peykan demo` on a real interface serves without the simulator instead of
+  failing to start it, so one MCP client config covers both.
+- `send_obd_request`'s `raw_data` is now the response payload (service byte
+  onward, reassembled when multi-frame) rather than the first CAN frame;
+  `obd-request` adds `payload` and keeps `data` as the first frame.
+- `run_simulator()` takes an optional interface/channel.
+
 ### Fixed
+- OBD-II Mode 03 over CAN carries a DTC count byte before the codes
+  (ISO 15765-4); Peykan's simulator left it out and the decoder read real
+  cars' replies wrongly (`43 01 03 00` decoded as P0103 instead of P0300).
+  The simulator now sends it (so at most 2 codes fit in a single frame) and
+  the decoder handles both forms, so older recordings still decode.
+- OBD request/response matched any answer to the same service; with
+  another client polling (e.g. a different PID), a tool could return the
+  wrong PID's value. Mode 01/09 answers are now matched on the PID too, and
+  ISO-TP exchanges (VIN, UDS) pause background polling.
 - The `crash` fault stopped the engine but left the battery at charging
   voltage (~14.2 V); it now drops to resting voltage, since a stalled
   engine doesn't charge.

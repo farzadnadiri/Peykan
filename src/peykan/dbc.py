@@ -1,3 +1,4 @@
+import logging
 from functools import lru_cache
 from typing import Any, Dict, Union, cast
 
@@ -6,9 +7,22 @@ import cantools
 
 @lru_cache(maxsize=4)
 def load_dbc(path: str) -> cantools.database.Database:
+    """Load a DBC file, or `opendbc:<name>` from commaai/opendbc (see opendbc.py)."""
+    from .opendbc import PREFIX, resolve
+
+    from_opendbc = path.startswith(PREFIX)
+    path = resolve(path)
     # load_file() also supports diagnostics (.cdd) databases; this project only
     # ever loads CAN (.dbc) files, so the result is always a CAN Database.
-    db = cantools.database.load_file(path)
+    try:
+        db = cantools.database.load_file(path)
+    except cantools.database.Error as e:
+        # Real-world DBCs (opendbc's included) often have overlapping or
+        # oversized signals that strict mode rejects; decode them anyway.
+        # Routine for opendbc's files; worth a warning for your own.
+        level = logging.INFO if from_opendbc else logging.WARNING
+        logging.getLogger(__name__).log(level, "%s: %s; loading it non-strictly", path, e)
+        db = cantools.database.load_file(path, strict=False)
     return cast(cantools.database.Database, db)
 
 

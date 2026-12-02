@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: >-
+  If you use Peykan in your research, please cite it using the metadata
+  from this file.
+type: software
+title: "Peykan: Connecting AI Agents to Vehicle Systems"
+abstract: >-
+  Peykan is a Model Context Protocol (MCP) server that exposes automotive
+  CAN bus, OBD-II (SAE J1979), UDS (ISO 14229 over ISO 15765-2) and SAE
+  J1939 diagnostics to large language models and AI agents. It runs
+  against a built-in virtual vehicle with an ECU simulator and
+  fault-injection scenarios, recorded CAN logs, ELM327 OBD-II adapters, or
+  professional CAN interfaces, behind a read-only-by-default transmit
+  safety policy.
+authors:
+  - given-names: Farzad
+    family-names: Nadiri
+repository-code: "https://github.com/farzadnadiri/peykan"
+url: "https://peykan.ai"
+license: MIT
+keywords:
+  - Model Context Protocol
+  - large language models
+  - AI agents
+  - automotive
+  - vehicle diagnostics
+  - CAN bus
+  - OBD-II
+  - UDS
+  - SAE J1939
+  - ELM327

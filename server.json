@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.farzadnadiri/peykan",
+  "title": "Peykan",
+  "description": "Talk to your car from AI: OBD-II, UDS, CAN and J1939 via ELM327 dongles, CAN adapters or a simulator",
+  "websiteUrl": "https://peykan.ai",
+  "repository": {
+    "url": "https://github.com/farzadnadiri/peykan",
+    "source": "github"
+  },
+  "version": "0.3.2",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "peykan",
+      "version": "0.3.2",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "demo"
+        },
+        {
+          "type": "named",
+          "name": "--transport",
+          "value": "stdio"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "PEYKAN_CAN_INTERFACE",
+          "description": "virtual (built-in simulated car, no hardware), elm327 (OBD-II dongle), or a python-can interface such as socketcan, pcan, kvaser, vector, slcan",
+          "default": "virtual",
+          "choices": ["virtual", "elm327", "socketcan", "pcan", "kvaser", "vector", "slcan"]
+        },
+        {
+          "name": "PEYKAN_CAN_CHANNEL",
+          "description": "Adapter channel: a serial port for ELM327 (COM5, /dev/rfcomm0, /dev/ttyUSB0) or socket://192.168.0.10:35000 for Wi-Fi dongles; can0, PCAN_USBBUS1, ... for CAN adapters",
+          "placeholder": "/dev/rfcomm0"
+        },
+        {
+          "name": "PEYKAN_ALLOW_TRANSMIT",
+          "description": "Real hardware is read-only until this is true; then read-only diagnostic requests (OBD-II, UDS read services) may be sent",
+          "format": "boolean"
+        },
+        {
+          "name": "PEYKAN_DBC_PATH",
+          "description": "Your vehicle's DBC file, or opendbc:<name> for one from commaai/opendbc (e.g. opendbc:toyota_nodsu_pt_generated)",
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

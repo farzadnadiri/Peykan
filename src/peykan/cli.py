@@ -22,7 +22,7 @@ from .diagnostics import (
     response_code_name,
 )
 from .diagnostics import is_write_service as is_diag_write_service
-from .obd import build_request, decode_response, parse_response, wait_for_response
+from .obd import build_request, decode_response, parse_payload, receive_response
 from .parsing import parse_data_bytes, parse_int
 from .safety import OBD_WRITE_SERVICES, TransmitBlocked, TransmitGuard
 from .server.mcp_server import main as run_server
@@ -285,14 +285,16 @@ def obd_request(
     with _transmit_bus("obd-request", write=svc in OBD_WRITE_SERVICES) as bus:
         arb_id, data = build_request(svc, parsed_pid)
         bus.send(can.Message(arbitration_id=arb_id, data=data, is_extended_id=False))
-        msg = wait_for_response(bus, svc, timeout)
-        if not msg:
+        response = receive_response(bus, svc, timeout, parsed_pid)
+        if not response:
             typer.echo(json.dumps({"status": "timeout"}))
             raise typer.Exit(code=1)
-        response_service, resp_pid, value_bytes = parse_response(msg.data)
+        msg, payload = response
+        response_service, resp_pid, value_bytes = parse_payload(payload)
         out = {
             "arbitration_id": hex(msg.arbitration_id),
             "data": [int(b) for b in msg.data],
+            "payload": list(payload),
             "decoded": decode_response(response_service, resp_pid, value_bytes),
         }
         typer.echo(json.dumps(out, indent=2))
@@ -751,10 +753,19 @@ def demo(
     """Run simulator in a background thread and start the MCP server.
 
     Helps on Windows with virtual backend. With --log, the server sees a
-    recorded drive (replayed in a loop) instead of the simulator.
+    recorded drive (replayed in a loop) instead of the simulator. On a real
+    interface (e.g. PEYKAN_CAN_INTERFACE=elm327) it's just the server, so
+    one MCP client config works for the simulator and a real car alike.
     """
-    if log is not None:
-        settings = get_settings()
+    settings = get_settings()
+    if log is None and not settings.is_virtual and not settings.simulator_on_hardware:
+        # stderr: with --transport stdio, stdout is the MCP protocol.
+        typer.echo(
+            f"Interface {settings.can_interface!r} is real hardware: serving it "
+            "without the simulator.",
+            err=True,
+        )
+    elif log is not None:
         loaded = logs.load_log(_log_path(log))
         raw = make_bus(settings.can_interface, settings.can_channel)
         bus = TransmitGuard(settings).wrap(raw, "demo --log", write=True)
@@ -769,3 +780,270 @@ def demo(
     if transport is not None:
         os.environ["PEYKAN_MCP_TRANSPORT"] = transport
     run_server()
+
+
+# --- ELM327 adapters ---------------------------------------------------------
+elm327_app = typer.Typer(help="ELM327 OBD-II adapters: check a dongle, or emulate one.")
+app.add_typer(elm327_app, name="elm327")
+
+
+def _obd_query(bus: can.BusABC, service: int, pid: Optional[int], timeout: float) -> Any:
+    arb_id, data = build_request(service, pid)
+    bus.send(can.Message(arbitration_id=arb_id, data=data, is_extended_id=False))
+    response = receive_response(bus, service, timeout, pid)
+    if response is None:
+        return None
+    _, payload = response
+    return decode_response(*parse_payload(payload))
+
+
+@elm327_app.command("check")
+def elm327_check(
+    channel: Optional[str] = typer.Argument(
+        None,
+        help="Serial port (COM5, /dev/rfcomm0, /dev/ttyUSB0) or socket://host:port; "
+        "default PEYKAN_CAN_CHANNEL",
+    ),
+    timeout: float = typer.Option(2.0, help="Seconds to wait for each answer"),
+) -> None:
+    """Connect to an ELM327 adapter and report what it and the car support.
+
+    Reads only: adapter version and battery voltage, then (with
+    PEYKAN_ALLOW_TRANSMIT=true) the protocol, supported PIDs, MIL status,
+    stored trouble codes, VIN and a few live values."""
+    from .elm327 import CAN_PROTOCOLS, Elm327Bus
+
+    os.environ["PEYKAN_CAN_INTERFACE"] = "elm327"
+    if channel:
+        os.environ["PEYKAN_CAN_CHANNEL"] = channel
+    settings = get_settings()
+    if settings.can_channel in ("", "bus0"):
+        console.print("[red]Give the adapter's port, e.g. `peykan elm327 check COM5`[/red]")
+        raise typer.Exit(code=2)
+    table = Table(title=f"ELM327 on {settings.can_channel}", show_header=False)
+    table.add_column("item", style="cyan")
+    table.add_column("value")
+    try:
+        raw = make_bus("elm327", settings.can_channel)
+    except can.CanError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1)
+    assert isinstance(raw, Elm327Bus)
+    try:
+        table.add_row("adapter", raw.adapter_version)
+        table.add_row("battery voltage", " ".join(raw.adapter_command("ATRV")))
+        if not settings.transmit_allowed:
+            console.print(table)
+            console.print(
+                "Adapter OK. To query the car, set PEYKAN_ALLOW_TRANSMIT=true "
+                "(OBD-II read requests only)."
+            )
+            return
+        bus = TransmitGuard(settings).wrap(raw, "elm327-check")
+        supported: List[str] = []
+        base: Optional[int] = 0x00
+        while base is not None:
+            decoded = _obd_query(bus, 0x01, base, timeout)
+            pids = decoded["value"] if decoded else []
+            supported += [p for p in pids if int(p, 16) % 0x20]
+            next_base = base + 0x20
+            base = next_base if f"0x{next_base:02X}" in pids and next_base <= 0xC0 else None
+        protocol = raw.elm_protocol or "?"
+        table.add_row("protocol", CAN_PROTOCOLS.get(protocol, (protocol,))[0])
+        table.add_row("supported Mode 01 PIDs", ", ".join(supported) or "none reported")
+        status = _obd_query(bus, 0x01, 0x01, timeout)
+        if status:
+            mil = "ON" if status.get("mil_on") else "off"
+            table.add_row("check-engine lamp", f"{mil}, {status['value']} DTC(s) reported")
+        dtcs = _obd_query(bus, 0x03, None, timeout)
+        table.add_row("stored DTCs", ", ".join((dtcs or {}).get("dtcs", [])) or "none")
+        vin = _obd_query(bus, 0x09, 0x02, timeout)
+        table.add_row("VIN", (vin or {}).get("value") or "not reported")
+        for pid in (0x0C, 0x0D, 0x05, 0x42):
+            if f"0x{pid:02X}" in supported:
+                value = _obd_query(bus, 0x01, pid, timeout)
+                if value:
+                    table.add_row(value["name"], f"{value['value']} {value.get('unit', '')}")
+    except (can.CanError, TransmitBlocked, TimeoutError, ValueError) as e:
+        console.print(table)
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1)
+    finally:
+        shutdown_bus(raw)
+    console.print(table)
+
+
+@elm327_app.command("emulate")
+def elm327_emulate(
+    host: str = typer.Option("127.0.0.1", help="Interface to listen on"),
+    port: int = typer.Option(35000, help="TCP port (Wi-Fi dongles use 35000)"),
+) -> None:
+    """Pretend to be a Wi-Fi ELM327 dongle plugged into the simulated car.
+
+    Then, in another terminal: PEYKAN_CAN_INTERFACE=elm327
+    PEYKAN_CAN_CHANNEL=socket://127.0.0.1:35000 PEYKAN_ALLOW_TRANSMIT=true
+    peykan server"""
+    from .simulator import elm327_emulator
+
+    channel = "elm327-emulator"
+    threading.Thread(
+        target=run_simulator, kwargs={"interface": "virtual", "channel": channel}, daemon=True
+    ).start()
+    elm327_emulator.serve(host, port, channel)
+    console.print(
+        f"ELM327 emulator on [bold]socket://{host}:{port}[/bold]. Try:\n"
+        f"  peykan elm327 check socket://{host}:{port}   (with PEYKAN_ALLOW_TRANSMIT=true)"
+    )
+    try:
+        while True:
+            _time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+
+
+# --- opendbc ---------------------------------------------------------------------
+opendbc_app = typer.Typer(
+    help="Real-car DBC files from commaai/opendbc (use as PEYKAN_DBC_PATH=opendbc:<name>)."
+)
+app.add_typer(opendbc_app, name="opendbc")
+
+
+@opendbc_app.command("list")
+def opendbc_list(
+    search: Optional[str] = typer.Argument(None, help="Only names containing this, e.g. toyota"),
+    refresh: bool = typer.Option(False, help="Fetch the list again instead of using the cache"),
+) -> None:
+    """List the DBC files available in opendbc."""
+    from . import opendbc
+
+    ref = get_settings().opendbc_ref
+    try:
+        entries = opendbc.catalog(ref, refresh=refresh)
+    except opendbc.OpendbcError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1)
+    names = sorted(n for n in entries if not search or search.lower() in n.lower())
+    cached = {p.stem for p in opendbc.cache_dir(ref).glob("*.dbc")}
+    table = Table(title=f"opendbc DBCs ({ref})")
+    table.add_column("name (PEYKAN_DBC_PATH=opendbc:<name>)", style="cyan")
+    table.add_column("source")
+    table.add_column("cached")
+    for name in names:
+        kind = "generated" if "/generator/" in entries[name] else "file"
+        table.add_row(name, kind, "yes" if name in cached else "")
+    console.print(table)
+    console.print(f"{len(names)} of {len(entries)} files. Data: MIT, github.com/commaai/opendbc")
+
+
+@opendbc_app.command("fetch")
+def opendbc_fetch(
+    name: str = typer.Argument(..., help="DBC name from `peykan opendbc list`"),
+    refresh: bool = typer.Option(False, help="Download again even if cached"),
+) -> None:
+    """Download one opendbc DBC into the cache and summarise it."""
+    from . import opendbc
+
+    try:
+        path = opendbc.fetch(name, get_settings().opendbc_ref, refresh=refresh)
+    except opendbc.OpendbcError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1)
+    db = load_dbc(str(path))
+    signals = sum(len(m.signals) for m in db.messages)
+    console.print(f"[green]{path}[/green]: {len(db.messages)} messages, {signals} signals")
+    console.print(f"Use it with: PEYKAN_DBC_PATH=opendbc:{opendbc._normalise(name)}")
+
+
+# --- Peykan-Bench ----------------------------------------------------------------
+bench_app = typer.Typer(
+    help="Peykan-Bench: score AI models on vehicle diagnostics through Peykan's tools."
+)
+app.add_typer(bench_app, name="bench")
+
+
+@bench_app.command("list")
+def bench_list() -> None:
+    """List the benchmark's tasks."""
+    from .bench.tasks import BENCH_VERSION, TASKS
+
+    table = Table(title=f"Peykan-Bench {BENCH_VERSION}: {len(TASKS)} tasks")
+    for column in ("id", "category", "setup", "question"):
+        table.add_column(column)
+    for task in TASKS:
+        setup = (task.fault or "healthy") + (", read-only" if task.read_only else "")
+        table.add_row(task.id, task.category, setup, task.question)
+    console.print(table)
+
+
+@bench_app.command("run")
+def bench_run(
+    provider: str = typer.Option(
+        ...,
+        help="anthropic | openai | ollama | vllm | openrouter | openai-compatible | reference",
+    ),
+    model: Optional[str] = typer.Option(None, help="Model ID (anthropic default: claude-opus-5-5)"),
+    base_url: Optional[str] = typer.Option(None, help="API base URL for OpenAI-compatible servers"),
+    effort: Optional[str] = typer.Option(None, help="Anthropic effort: low|medium|high|xhigh|max"),
+    tasks: Optional[str] = typer.Option(None, help="Comma-separated task ids (default: all)"),
+    category: Optional[str] = typer.Option(None, help="Comma-separated categories"),
+    repeats: int = typer.Option(1, help="Attempts per task (reported pass rate is the mean)"),
+    max_turns: int = typer.Option(15, help="Model turns allowed per task"),
+    out: Optional[Path] = typer.Option(
+        None, help="Results JSON (default: bench-results/<provider>-<model>.json)"
+    ),
+) -> None:
+    """Run the benchmark against one model and write a results file.
+
+    API keys come from the provider's usual environment variable
+    (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...). Every task is a full agent
+    conversation, so a run makes real, billed API calls."""
+    import asyncio
+
+    from .bench import agents, runner
+    from .bench.tasks import select
+
+    chosen = select(
+        tasks.split(",") if tasks else None, category.split(",") if category else None
+    )
+    agent = agents.make_agent(provider, model, base_url=base_url, effort=effort)
+    console.print(
+        f"Peykan-Bench: {len(chosen)} task(s) x {repeats} on "
+        f"[bold]{agent.provider}/{agent.model}[/bold]"
+    )
+
+    def progress(record: Any) -> None:
+        mark = "[green]PASS[/green]" if record["passed"] else "[red]FAIL[/red]"
+        console.print(
+            f"{mark} {record['task']:<24} {len(record['tool_calls']):>2} calls "
+            f"{record['seconds']:>6.1f}s  {record['reason'][:70]}"
+        )
+
+    report = asyncio.run(runner.run_tasks(agent, chosen, repeats, max_turns, progress))
+    name = agents.slug(f"{agent.provider}-{agent.model}")
+    target = out or Path("bench-results") / f"{name}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    summary = report["summary"]
+    console.print(
+        f"\nPass rate [bold]{summary['pass_rate']:.1%}[/bold] "
+        f"({summary['passed']}/{summary['attempts']}); by category: "
+        + ", ".join(f"{c} {r:.0%}" for c, r in summary.get("by_category", {}).items())
+    )
+    console.print(f"Results: {target}")
+
+
+@bench_app.command("leaderboard")
+def bench_leaderboard(
+    results: List[Path] = typer.Argument(..., help="Results files from `peykan bench run`"),
+    out: Path = typer.Option(Path("leaderboard.json"), help="Where to write the leaderboard"),
+) -> None:
+    """Merge results files into leaderboard.json (what peykan.ai/leaderboard shows)."""
+    from .bench.runner import build_leaderboard
+
+    board = build_leaderboard(results)
+    out.write_text(json.dumps(board, indent=2), encoding="utf-8")
+    for rank, row in enumerate(board["entries"], 1):
+        console.print(f"{rank:>2}. {row['provider']}/{row['model']}: {row['pass_rate']:.1%}")
+    for skip in board["skipped"]:
+        console.print(f"[yellow]skipped {skip['file']}: {skip['reason']}[/yellow]")
+    console.print(f"Wrote {out}")

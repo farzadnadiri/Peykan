@@ -67,12 +67,16 @@ dependencies = [
   "pydantic>=2.0",
   "pydantic-settings>=2.0",
   "uvicorn>=0.22.0",
-  "rich>=13.0.0"
+  "rich>=13.0.0",
+  # Serial adapters: ELM327 OBD-II dongles (Bluetooth/USB/Wi-Fi) and slcan.
+  "pyserial>=3.0",
 ]
 
 [project.optional-dependencies]
-# slcan (serial/USB CAN adapters such as CANable) needs pyserial.
-serial = ["pyserial>=3.0"]
+# Kept for compatibility: pyserial is now a core dependency.
+serial = []
+# Peykan-Bench model clients (`peykan bench run`).
+bench = ["anthropic>=1.0", "openai>=1.0"]
 dev = ["pytest", "ruff", "mypy", "build", "twine"]
 
 [project.urls]
@@ -86,6 +90,10 @@ Changelog = "https://github.com/farzadnadiri/peykan/blob/main/CHANGELOG.md"
 peykan = "peykan.cli:app"
 # Deprecated alias from when the project was called mcp-can.
 mcp-can = "peykan.cli:legacy_main"
+
+# Lets python-can itself open the ELM327 backend: can.Bus(interface="elm327").
+[project.entry-points."can.interface"]
+elm327 = "peykan.elm327:Elm327Bus"
 
 [tool.setuptools.dynamic]
 version = { attr = "peykan.__version__" }

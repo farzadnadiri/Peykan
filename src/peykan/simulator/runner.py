@@ -184,18 +184,27 @@ class SimulatorRefused(RuntimeError):
     pass
 
 
-def run_simulator(profile: List[Tuple[str, float]] = DEFAULT_PROFILE) -> None:
+def run_simulator(
+    profile: List[Tuple[str, float]] = DEFAULT_PROFILE,
+    interface: Optional[str] = None,
+    channel: Optional[str] = None,
+) -> None:
+    """Run the simulated ECUs until interrupted, on the configured bus or
+    the given `interface`/`channel` (the ELM327 emulator runs one on a
+    private virtual channel while Peykan itself is set to elm327)."""
     configure_logging()
     settings = get_settings()
-    if not settings.is_virtual and not settings.simulator_on_hardware:
+    interface = interface or settings.can_interface
+    channel = channel or settings.can_channel
+    if interface != "virtual" and not settings.simulator_on_hardware:
         raise SimulatorRefused(
-            f"Refusing to run the ECU simulator on interface {settings.can_interface!r}: "
+            f"Refusing to run the ECU simulator on interface {interface!r}: "
             "it broadcasts fake ECU traffic, which would corrupt a real vehicle network. "
             "Use the virtual interface, or set PEYKAN_SIMULATOR_ON_HARDWARE=true for an "
             "isolated bench setup."
         )
     db = load_dbc(settings.dbc_path)
-    bus = make_bus(settings.can_interface, settings.can_channel)
+    bus = make_bus(interface, channel)
     vehicle_state = VehicleState()
     vehicle_state.start()
     fault_state = FaultState()
@@ -211,22 +220,22 @@ def run_simulator(profile: List[Tuple[str, float]] = DEFAULT_PROFILE) -> None:
     # instance would silently steal frames from each other rather than each
     # seeing every frame.
     obd_t = OBDResponderThread(
-        make_bus(settings.can_interface, settings.can_channel),
+        make_bus(interface, channel),
         fault_state=fault_state,
         vehicle_state=vehicle_state,
     )
     obd_t.start()
     diag_t = DiagnosticResponderThread(
-        db, make_bus(settings.can_interface, settings.can_channel)
+        db, make_bus(interface, channel)
     )
     diag_t.start()
     fault_t = FaultListenerThread(
-        fault_state, make_bus(settings.can_interface, settings.can_channel)
+        fault_state, make_bus(interface, channel)
     )
     fault_t.start()
     uds_t = UdsEcuThread(
-        make_bus(settings.can_interface, settings.can_channel),
-        make_bus(settings.can_interface, settings.can_channel),
+        make_bus(interface, channel),
+        make_bus(interface, channel),
         UdsEcu(vehicle_state, fault_state),
     )
     uds_t.start()
@@ -234,8 +243,8 @@ def run_simulator(profile: List[Tuple[str, float]] = DEFAULT_PROFILE) -> None:
     if settings.j1939_enabled:
         j1939_threads = start_j1939_threads(
             make_bus,
-            settings.can_interface,
-            settings.can_channel,
+            interface,
+            channel,
             vehicle_state,
             fault_state,
         )

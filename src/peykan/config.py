@@ -16,7 +16,25 @@ class Settings(BaseSettings):
     can_channel: str = "bus0"
     # Passed to python-can when set (real hardware); the virtual bus has none.
     can_bitrate: Optional[int] = None
+    # A file path, or "opendbc:<name>" for a DBC from commaai/opendbc
+    # (downloaded and cached on first use; see opendbc.py).
     dbc_path: str = DEFAULT_DBC_PATH
+    # Git ref (branch, tag or commit) of commaai/opendbc to fetch DBCs from.
+    opendbc_ref: str = "master"
+    # --- ELM327 OBD-II adapters (PEYKAN_CAN_INTERFACE=elm327; see elm327.py) ---
+    # Serial speed. Bluetooth/USB dongles mostly use 38400; some 9600 or 115200.
+    # Ignored for socket:// (Wi-Fi) channels.
+    elm327_baudrate: int = 38400
+    # ELM327 protocol number: "auto" to let the adapter detect it, or a
+    # CAN protocol: 6 (11-bit/500k, most cars), 7 (29-bit/500k),
+    # 8 (11-bit/250k), 9 (29-bit/250k), A (SAE J1939).
+    elm327_protocol: str = "auto"
+    # Mode 01 PIDs to poll in the background so get_vehicle_snapshot and the
+    # dashboard show live values (an ELM327 can't passively listen like a
+    # CAN adapter). None = a standard set on elm327 when transmitting is
+    # allowed, nothing otherwise; [] = never poll.
+    obd_poll_pids: Optional[List[str]] = None
+    obd_poll_interval_s: float = 1.0
     # --- Transmit safety (see safety.py) ---
     # None = decide by interface: allowed on the virtual simulator bus,
     # refused on real hardware until explicitly enabled.
@@ -64,6 +82,10 @@ class Settings(BaseSettings):
     @property
     def is_virtual(self) -> bool:
         return self.can_interface == "virtual"
+
+    @property
+    def is_elm327(self) -> bool:
+        return self.can_interface == "elm327"
 
     @property
     def transmit_allowed(self) -> bool:

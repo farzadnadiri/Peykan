@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Peykan-Bench leaderboard</title>
+    <meta
+      name="description"
+      content="Peykan-Bench: how well AI models diagnose a vehicle through MCP tools (OBD-II, UDS, CAN, J1939)."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        --ink-950: #05080f;
+        --ink-900: #0a0f1a;
+        --ink-800: #131c2c;
+        --ink-700: #1c2740;
+        --ink-400: #7d8aa6;
+        --ink-300: #a7b2c8;
+        --ink-100: #e6ebf5;
+        --cyan: #38e1ff;
+        --peykan: #ff6b2c;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background:
+          radial-gradient(1200px 600px at 85% -10%, rgb(56 225 255 / 0.08), transparent 60%),
+          radial-gradient(900px 500px at -10% 110%, rgb(255 107 44 / 0.07), transparent 60%),
+          var(--ink-950);
+        color: var(--ink-100);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        line-height: 1.5;
+      }
+      header {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 10px 16px; border-bottom: 1px solid var(--ink-800);
+      }
+      header a { color: var(--ink-300); text-decoration: none; font-size: 14px; margin-left: 14px; }
+      header a:hover { color: #fff; }
+      .brand { color: #fff; font-weight: 600; font-size: 18px; margin: 0; }
+      main { max-width: 1100px; margin: 0 auto; padding: 32px 16px 64px; }
+      h1 { font-size: 28px; margin: 0 0 4px; }
+      .lede { color: var(--ink-300); margin: 0 0 24px; max-width: 760px; }
+      .meta { color: var(--ink-400); font-size: 13px; margin-bottom: 12px; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { padding: 10px 8px; border-bottom: 1px solid var(--ink-800); text-align: left; white-space: nowrap; }
+      th { color: var(--ink-400); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+      td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+      .model { font-weight: 600; }
+      .provider { color: var(--ink-400); font-size: 12px; }
+      .bar { display: inline-block; width: 90px; height: 6px; background: var(--ink-700); border-radius: 3px; vertical-align: middle; margin-right: 8px; }
+      .bar > span { display: block; height: 100%; background: var(--peykan); border-radius: 3px; }
+      .wrap { overflow-x: auto; border: 1px solid var(--ink-800); border-radius: 12px; background: rgb(10 15 26 / 0.7); }
+      .empty { padding: 28px; color: var(--ink-300); }
+      code, pre { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-size: 13px; }
+      pre { background: var(--ink-900); border: 1px solid var(--ink-800); border-radius: 8px; padding: 12px; overflow-x: auto; }
+      section { margin-top: 36px; }
+      h2 { font-size: 18px; margin: 0 0 8px; }
+      section p, section li { color: var(--ink-300); }
+      a { color: var(--cyan); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand" style="margin: 0; color: #fff">Peykan</a>
+      <nav>
+        <a href="/">Try it</a>
+        <a href="https://github.com/farzadnadiri/peykan" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://pypi.org/project/peykan/" target="_blank" rel="noreferrer">PyPI</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Peykan-Bench leaderboard</h1>
+      <p class="lede">
+        How well AI models diagnose a vehicle when all they have is Peykan's MCP tools: reading
+        ECU data, finding and explaining trouble codes, J1939 heavy-duty diagnostics, recorded-log
+        analysis, and declining actions the safety policy refuses. Each task is graded by
+        deterministic checks on the final answer, with no LLM judge.
+      </p>
+      <div class="meta" id="meta">Loading…</div>
+      <div class="wrap" id="board"></div>
+
+      <section>
+        <h2>Add a model</h2>
+        <p>Run the full suite (it makes real, billed API calls), then open a pull request adding the
+          results file to <code>bench/results/</code>:</p>
+        <pre>pip install "peykan[bench]"
+peykan bench run --provider anthropic --model claude-opus-5-5
+peykan bench run --provider openai --model &lt;model&gt;
+peykan bench run --provider ollama --model qwen3:8b</pre>
+        <p>Only full-suite runs of the current benchmark version are ranked. <code>peykan bench list</code>
+          shows every task.</p>
+      </section>
+      <section>
+        <h2>Cite</h2>
+        <p>See <a href="https://github.com/farzadnadiri/peykan/blob/main/CITATION.cff">CITATION.cff</a>
+          and report the benchmark version shown above.</p>
+      </section>
+    </main>
+    <script>
+      const pct = (x) => (x * 100).toFixed(1) + "%";
+      const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        for (const child of children) node.append(child);
+        return node;
+      };
+
+      fetch("leaderboard.json", { cache: "no-cache" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
+        .then((board) => {
+          const meta = document.getElementById("meta");
+          meta.textContent =
+            `Peykan-Bench ${board.bench_version} · ${board.task_count} tasks · ` +
+            `${board.entries.length} model${board.entries.length === 1 ? "" : "s"} · updated ${board.updated}`;
+          const host = document.getElementById("board");
+          if (!board.entries.length) {
+            host.append(el("div", { className: "empty", textContent:
+              "No results yet. The first models will appear here once their runs are submitted." }));
+            return;
+          }
+          const categories = board.categories;
+          const head = el("tr", {},
+            el("th", { className: "num", textContent: "#" }),
+            el("th", { textContent: "Model" }),
+            el("th", { textContent: "Pass rate" }),
+            ...categories.map((c) => el("th", { className: "num", textContent: c.replace("_", " ") })),
+            el("th", { className: "num", textContent: "Tool calls" }),
+            el("th", { className: "num", textContent: "Tokens" }),
+            el("th", { textContent: "Date" }));
+          const rows = board.entries.map((e, i) => el("tr", {},
+            el("td", { className: "num", textContent: String(i + 1) }),
+            el("td", {}, el("div", { className: "model", textContent: e.model }),
+              el("div", { className: "provider", textContent: e.provider +
+                (e.agent && e.agent.effort && e.agent.effort !== "default" ? ` · effort ${e.agent.effort}` : "") })),
+            el("td", {}, el("span", { className: "bar" }, el("span", { style: `width:${e.pass_rate * 100}%` })),
+              pct(e.pass_rate)),
+            ...categories.map((c) => el("td", { className: "num",
+              textContent: c in e.by_category ? pct(e.by_category[c]) : "–" })),
+            el("td", { className: "num", textContent: e.mean_tool_calls ?? "–" }),
+            el("td", { className: "num", textContent: e.tokens ? e.tokens.toLocaleString() : "–" }),
+            el("td", { textContent: e.date })));
+          host.append(el("table", {}, el("thead", {}, head), el("tbody", {}, ...rows)));
+        })
+        .catch(() => { document.getElementById("meta").textContent = "Could not load leaderboard.json."; });
+    </script>
+  </body>
+</html>

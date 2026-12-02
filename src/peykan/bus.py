@@ -1,3 +1,4 @@
+import threading
 import time
 from typing import Any, Dict, List
 
@@ -6,10 +7,28 @@ import can
 from .config import get_settings
 from .models import Frame
 
+# Held for the length of a request/response exchange by anything in this
+# process that does one in the background (the OBD poller) and by the
+# exchanges that can't tell another client's answers from their own: ISO-TP
+# listens to everything on its response ID, so a poller's Mode 01 reply on
+# 0x7E8 would be taken for the start of a VIN or UDS response.
+request_lock = threading.RLock()
+
 
 def make_bus(interface: str, channel: str) -> can.BusABC:
     kwargs: Dict[str, Any] = {}
-    bitrate = get_settings().can_bitrate
+    settings = get_settings()
+    if interface == "elm327":
+        # Constructed directly rather than through python-can's entry-point
+        # registry, so it works from a source checkout that isn't installed.
+        from .elm327 import Elm327Bus
+
+        return Elm327Bus(
+            channel,
+            baudrate=settings.elm327_baudrate,
+            protocol=settings.elm327_protocol,
+        )
+    bitrate = settings.can_bitrate
     if bitrate:
         kwargs["bitrate"] = bitrate
     # ThreadSafeBus provides thread-safe send; for reading, regular interface is fine

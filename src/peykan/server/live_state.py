@@ -21,7 +21,7 @@ from typing import Any, Deque, Dict, List, Optional
 
 import cantools
 
-from .. import j1939
+from .. import j1939, obd
 from ..bus import make_bus, shutdown_bus
 from ..dbc import decode_frame
 
@@ -44,6 +44,22 @@ def _display_value(value: Any) -> Any:
         # more precision than these signals' scale factors actually carry.
         return round(value, 3)
     return value
+
+
+def _decode_obd_mode01(msg: Any) -> Optional[Dict[str, Any]]:
+    """A single-frame OBD-II Mode 01 reply's decoded value, or None. The
+    "supported PIDs" bitmaps aren't live values and are skipped."""
+    if getattr(msg, "is_extended_id", False):
+        return None
+    if not obd.OBD_RESPONSE_BASE_ID <= msg.arbitration_id <= obd.OBD_RESPONSE_BASE_ID + 7:
+        return None
+    data = bytes(msg.data)
+    if len(data) < 3 or not 2 <= data[0] <= 7 or data[1] != 0x41:
+        return None
+    service, pid, value_bytes = obd.parse_response(data)
+    if pid in obd.SUPPORTED_PID_RANGES:
+        return None
+    return obd.decode_pid_value(pid, value_bytes)
 
 
 class LiveState:
@@ -101,6 +117,7 @@ class LiveState:
                 # toward frame history above, just not toward these.
                 message_name: Optional[str] = None
                 decoded: Dict[str, Any] = {}
+                units: Dict[str, str] = {}
                 if getattr(msg, "is_extended_id", False):
                     # 29-bit ID -> try J1939 (the DBC is an 11-bit database).
                     try:
@@ -117,14 +134,20 @@ class LiveState:
                         message_name = self.db.get_message_by_frame_id(msg.arbitration_id).name
                         decoded = decode_frame(self.db, msg.arbitration_id, msg.data)
                     except Exception:
-                        pass
+                        obd_value = _decode_obd_mode01(msg)
+                        if obd_value is not None:
+                            # Answers to Mode 01 requests (the OBD poller's on
+                            # an ELM327, or anyone's): one signal per PID.
+                            message_name = f"OBD:{msg.arbitration_id:X}"
+                            decoded = {obd_value["name"]: obd_value["value"]}
+                            units[obd_value["name"]] = obd_value.get("unit", "")
                 if message_name is None or not decoded:
                     continue
                 with self._lock:
                     for name, value in decoded.items():
                         self._signals[name] = {
                             "value": _display_value(value),
-                            "unit": self._unit_by_signal.get(name, ""),
+                            "unit": units.get(name) or self._unit_by_signal.get(name, ""),
                             "message": message_name,
                             "timestamp": msg.timestamp,
                         }
