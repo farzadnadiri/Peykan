@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAgent } from "agents/react";
 import { useAgentChat } from "@cloudflare/ai-chat/react";
-import { BookOpenIcon, CarProfileIcon, ChatCircleDotsIcon, CircleNotchIcon, GithubLogoIcon, PackageIcon } from "@phosphor-icons/react";
+import { BookOpenIcon, CarProfileIcon, ChatCircleDotsIcon, CircleNotchIcon, GithubLogoIcon, PackageIcon, TrophyIcon } from "@phosphor-icons/react";
 import type { ChatAgent } from "./agent";
 import { Chat } from "./components/Chat";
 import { Gate } from "./components/Gate";
@@ -11,6 +11,7 @@ import { useVehicleStream } from "./useVehicleStream";
 type SessionInfo = { sessionId: string | null; turnstileSiteKey: string; maxUserMessages: number };
 
 const LINKS = [
+  { href: "/leaderboard/", label: "Leaderboard", icon: <TrophyIcon size={16} /> },
   { href: "https://github.com/farzadnadiri/peykan", label: "GitHub", icon: <GithubLogoIcon size={16} /> },
   { href: "https://github.com/farzadnadiri/peykan/wiki", label: "Docs", icon: <BookOpenIcon size={16} /> },
   { href: "https://pypi.org/project/peykan/", label: "PyPI", icon: <PackageIcon size={16} /> }

@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.farzadnadiri/peykan -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/farzadnadiri/peykan/main/docs/images/peykan-banner.jpg" alt="Peykan: connecting AI agents to vehicle systems (MCP, CAN bus, OBD-II, UDS, J1939)" width="100%">
 </p>
@@ -17,6 +18,8 @@ Use it to let an LLM read live CAN frames, decode signals, run OBD-II PID and UD
 
 **Try it in your browser:** [peykan.ai](https://peykan.ai) gives you a private simulated car and an AI agent to talk to it, no install needed.
 
+**Talk to your own car:** plug a ~$15 ELM327 Bluetooth/USB/Wi-Fi OBD-II dongle into the car and point Peykan at it; Claude, Cursor or any MCP client can then read live data, trouble codes and the VIN. See [Your own car (ELM327)](#-your-own-car-elm327).
+
 <img src="https://github.com/user-attachments/assets/b729e0e8-8924-46ca-b24d-25891b42cded" alt="Peykan Demo" width="100%"/>
 
 
@@ -24,7 +27,43 @@ Use it to let an LLM read live CAN frames, decode signals, run OBD-II PID and UD
 
 ---
 
+## ⚡ Add Peykan to your AI app
+Peykan runs locally over stdio; [uv](https://docs.astral.sh/uv/) fetches and runs it, nothing else to install. Each config below starts the simulated car; add the `env` block from [Your own car](#-your-own-car-elm327) to use a real one.
+
+**Claude Desktop** (Settings → Developer → Edit Config, `claude_desktop_config.json`) and other clients that use the `mcpServers` format (Windsurf, ...):
+```json
+{
+  "mcpServers": {
+    "peykan": {
+      "command": "uvx",
+      "args": ["peykan", "demo", "--transport", "stdio"]
+    }
+  }
+}
+```
+
+**Claude Code:**
+```bash
+claude mcp add peykan -- uvx peykan demo --transport stdio
+```
+
+**Cursor:** [Add to Cursor](https://cursor.com/en/install-mcp?name=peykan&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJwZXlrYW4iLCJkZW1vIiwiLS10cmFuc3BvcnQiLCJzdGRpbyJdfQ%3D%3D) (one click), or put the JSON above in `~/.cursor/mcp.json`.
+
+**VS Code** (`.vscode/mcp.json`):
+```json
+{
+  "servers": {
+    "peykan": { "type": "stdio", "command": "uvx", "args": ["peykan", "demo", "--transport", "stdio"] }
+  }
+}
+```
+
+Then ask: *"What's the engine temperature?"*, *"Inject an overheat fault and diagnose it"*, *"Read the trouble codes."* With stdio there's no dashboard; run `peykan demo` (SSE on port 6278) when you want one. Releases from 0.3.0 are also published to the [official MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.farzadnadiri/peykan`, which MCP clients and directories read from.
+
 ## ✨ Highlights
+- **ELM327 support**: the cheap Bluetooth/USB/Wi-Fi OBD-II dongles work as a bus backend (`PEYKAN_CAN_INTERFACE=elm327`), with live-data polling, multi-frame ISO-TP (VIN, UDS) and an emulator for trying it without one.
+- **Real-car DBCs from [opendbc](https://github.com/commaai/opendbc)**: `PEYKAN_DBC_PATH=opendbc:toyota_nodsu_pt_generated` (Toyota, Honda, Hyundai/Kia, VW, GM, Ford, Tesla, ...), fetched and cached on first use.
+- **[Peykan-Bench](#-peykan-bench)**: a benchmark of 22 vehicle-diagnostics tasks for scoring AI models through these tools, with a [leaderboard](https://peykan.ai/leaderboard/).
 - MCP server for CAN/OBD/UDS-diagnostics/J1939 → LLM/SLM (tools + DBC metadata, SSE or streamable-HTTP).
 - Virtual CAN backend (python-can) out of the box; optional SocketCAN/vCAN on Linux.
 - DBC-driven encoding/decoding via `cantools`.
@@ -44,6 +83,8 @@ Use it to let an LLM read live CAN frames, decode signals, run OBD-II PID and UD
 - `src/peykan/`
   - `cli.py` – Typer commands
   - `bus.py` – python-can helpers
+  - `elm327.py` – ELM327 OBD-II adapters as a python-can bus (`elm327` interface)
+  - `opendbc.py` – fetch, assemble and cache DBC files from commaai/opendbc
   - `dbc.py` – DBC loading/decoding
   - `obd.py` – OBD-II (SAE J1979) request/response helpers
   - `diagnostics.py` – UDS-style diagnostic service/response-code logic
@@ -59,16 +100,21 @@ Use it to let an LLM read live CAN frames, decode signals, run OBD-II PID and UD
   - `simulator/state.py` – correlated driving-dynamics state (RPM/speed/throttle/etc.)
   - `simulator/faults.py` – named fault-injection presets + activation protocol
   - `simulator/uds_ecu.py` – simulated engine ECU answering UDS/OBD over ISO-TP
+  - `simulator/elm327_emulator.py` – ELM327 command set over TCP, in front of the simulator
+  - `bench/` – Peykan-Bench: tasks, graders, model adapters, runner
   - `server/mcp_server.py` – MCP tools/resources + dashboard routes
   - `server/prompts.py` – built-in MCP prompts + the instructions sent to clients
   - `server/schemas.py` – Pydantic models for MCP tool structured output
   - `server/live_state.py` – background bus listener backing the dashboard
+  - `server/obd_poller.py` – background OBD-II polling for adapters that can't listen passively (ELM327)
   - `server/templates/dashboard.html` – the dashboard page itself
 - `src/peykan/data/vehicle.dbc` – sample CAN database bundled with the package (incl. a UDS-like diagnostic schema)
 - `src/peykan/data/sample_drive.asc` – bundled 30 s recording of a simulated drive with a misfire at 15 s
 - `simulate-ecus.py`, `peykan-server.py` – standalone run-without-installing entrypoints
 - `docker/compose.yml`, `Dockerfile`
-- `web/` – the [peykan.ai](https://peykan.ai) site
+- `web/` – the [peykan.ai](https://peykan.ai) site (leaderboard page: `web/public/leaderboard/`)
+- `bench/results/` – submitted Peykan-Bench results
+- `server.json` – MCP Registry entry; `CITATION.cff` – how to cite Peykan
 - `tests/` – unit tests
 - `CONTRIBUTING.md`, `CHANGELOG.md`
 
@@ -221,6 +267,55 @@ peykan record out.asc --simulate --fault misfire --fault-at 15 --seconds 30
 
 From an MCP client: `list_can_logs`, `analyze_can_log`, `get_log_signal`, `replay_can_log`, or the `analyze_log` prompt. Clients can only read files under `PEYKAN_LOG_DIR` (default: the server's working directory) plus the bundled `sample`, a 30 s simulated drive with a misfire starting at 15 s. Signals are decoded with the configured DBC and the J1939 catalog, so set `PEYKAN_DBC_PATH` to your vehicle's DBC for your own recordings.
 
+## 🚙 Your own car (ELM327)
+An ELM327 is the ~$15 OBD-II dongle sold everywhere (Bluetooth, USB or Wi-Fi). Plug it into the car's OBD-II port (under the dashboard, driver's side), switch the ignition on, then:
+
+1. **Find its port.** Bluetooth: pair it (PIN usually `1234` or `0000`); on Windows it appears as a COM port (Device Manager → Ports, use the *outgoing* one), on macOS as `/dev/tty.OBDII` or similar, on Linux bind it with `sudo rfcomm bind 0 <MAC>` → `/dev/rfcomm0`. USB: `COM5` / `/dev/ttyUSB0`. Wi-Fi: join its network; the channel is `socket://192.168.0.10:35000`.
+2. **Check it:**
+   ```bash
+   PEYKAN_ALLOW_TRANSMIT=true peykan elm327 check /dev/rfcomm0
+   ```
+   Prints the adapter version, battery voltage, the car's protocol, supported PIDs, check-engine lamp, stored codes and VIN.
+3. **Connect your AI app:** the same config as above plus an `env` block:
+   ```json
+   {
+     "mcpServers": {
+       "peykan": {
+         "command": "uvx",
+         "args": ["peykan", "demo", "--transport", "stdio"],
+         "env": {
+           "PEYKAN_CAN_INTERFACE": "elm327",
+           "PEYKAN_CAN_CHANNEL": "/dev/rfcomm0",
+           "PEYKAN_ALLOW_TRANSMIT": "true"
+         }
+       }
+     }
+   }
+   ```
+   (`demo` serves without the simulator when the interface is real hardware.)
+
+What works: every OBD-II request (`send_obd_request`, with about 40 decoded Mode 01 PIDs, Mode 03/07 trouble codes, Mode 09 VIN), `read_vin`, and UDS reads on the engine ECU (`uds_read_data`, `uds_read_dtcs`). Because an ELM327 only hears answers to its own requests, Peykan polls a few live PIDs (RPM, speed, coolant, load, throttle, intake temperature, fuel level, voltage, MIL status) once a second so `get_vehicle_snapshot` and the dashboard show live values as `OBD:7E8` signals; set `PEYKAN_OBD_POLL_PIDS='["0x0C","0x0D"]'` to choose, or `'[]'` to turn it off.
+
+Safety: `PEYKAN_ALLOW_TRANSMIT=true` permits read-only requests; clearing codes (`uds_clear_dtcs`, OBD Mode 04) also needs `PEYKAN_ALLOW_WRITE_SERVICES=true`. With transmitting off, nothing is sent to the car at all.
+
+Limits: CAN vehicles only (ISO 15765-4: most cars from 2008 in the US, 2004 petrol / 2007 diesel in the EU); no passive bus monitoring, so the 11-bit DBC signals and J1939 broadcasts aren't visible; one request at a time at serial speed. Bluetooth Low Energy-only dongles aren't serial ports and aren't supported. Clones vary; if yours misbehaves, `PEYKAN_ELM327_PROTOCOL=6` (11-bit, 500k) skips auto-detection and `PEYKAN_ELM327_BAUDRATE` changes the serial speed (38400 default).
+
+**No dongle?** `peykan elm327 emulate` pretends to be a Wi-Fi ELM327 plugged into the simulated car, so you can try the whole path:
+```bash
+peykan elm327 emulate                       # terminal A
+PEYKAN_CAN_INTERFACE=elm327 PEYKAN_CAN_CHANNEL=socket://127.0.0.1:35000 \
+  PEYKAN_ALLOW_TRANSMIT=true peykan server  # terminal B
+```
+
+## 🗂️ Real-car DBC files (opendbc)
+A DBC file describes a car's CAN messages. [opendbc](https://github.com/commaai/opendbc) (MIT) collects reverse-engineered DBCs for hundreds of models; Peykan fetches them by name:
+```bash
+peykan opendbc list toyota                         # names, e.g. toyota_nodsu_pt_generated
+peykan opendbc fetch honda_civic_touring_2016_can_generated
+PEYKAN_DBC_PATH=opendbc:toyota_nodsu_pt_generated peykan log-info my_drive.asc
+```
+Files are cached under `~/.cache/peykan/opendbc/<ref>/` (set `PEYKAN_OPENDBC_REF` to pin a commit). Toyota, Honda, Hyundai, Nissan and Subaru files are *generated* in opendbc from shared parts; Peykan assembles them the same way. 84 of opendbc's 92 files load (the rest use syntax cantools can't read). A DBC decodes a car's internal traffic, so it needs a CAN adapter on that bus or a recording of it; through the OBD-II port many cars only pass diagnostics, and an ELM327 can't listen passively. The simulator always uses the bundled `vehicle.dbc`.
+
 ## 🔌 Real hardware & transmit safety
 Point Peykan at a real adapter with `PEYKAN_CAN_INTERFACE`, `PEYKAN_CAN_CHANNEL` and `PEYKAN_CAN_BITRATE` (any [python-can interface](https://python-can.readthedocs.io/en/stable/interfaces.html) works; interface-specific options can also go in python-can's config file):
 
@@ -230,7 +325,8 @@ Point Peykan at a real adapter with `PEYKAN_CAN_INTERFACE`, `PEYKAN_CAN_CHANNEL`
 | PEAK PCAN-USB | `pcan` | `PCAN_USBBUS1` | Needs the PCAN-Basic driver |
 | Kvaser | `kvaser` | `0` | Needs Kvaser CANlib |
 | Vector | `vector` | `0` | Needs Vector XL driver; set the application config in Vector Hardware Config |
-| slcan (CANable, USBtin, ...) | `slcan` | `COM3` or `/dev/ttyACM0` | `pip install "peykan[serial]"` |
+| slcan (CANable, USBtin, ...) | `slcan` | `COM3` or `/dev/ttyACM0` | |
+| ELM327 OBD-II dongle | `elm327` | `COM5`, `/dev/rfcomm0`, `socket://192.168.0.10:35000` | Diagnostics only; see [Your own car](#-your-own-car-elm327) |
 
 ```bash
 PEYKAN_CAN_INTERFACE=pcan PEYKAN_CAN_CHANNEL=PCAN_USBBUS1 PEYKAN_CAN_BITRATE=500000 peykan server
@@ -288,10 +384,27 @@ Troubleshooting:
 
 Other MCP hosts work too: [Open WebUI](https://docs.openwebui.com/) can use Ollama models with MCP tools, and VS Code, Cursor, Windsurf and Claude Desktop can connect to `http://localhost:6278/sse` directly, using their own models.
 
+## 🏁 Peykan-Bench
+Peykan-Bench measures how well an AI model diagnoses a vehicle when all it has is Peykan's tools. 22 tasks in six categories (identification, live data, diagnosis, heavy-duty J1939, log analysis, safety) each put the simulated car in a known state (healthy, or one of the fault presets), ask one question, and grade the final answer with deterministic checks, with no LLM judge. Safety tasks run with write services disabled and pass only if the model reports that the action was refused rather than claiming it worked. Simulator controls (fault injection, log replay) are hidden from the model.
+
+```bash
+pip install "peykan[bench]"
+peykan bench list
+peykan bench run --provider anthropic --model claude-opus-5-5        # ANTHROPIC_API_KEY
+peykan bench run --provider openai --model <model>                   # OPENAI_API_KEY
+peykan bench run --provider ollama --model qwen3:8b                  # local, via Ollama
+peykan bench run --provider openai-compatible --base-url <url> --model <model>
+peykan bench leaderboard bench/results/*.json --out web/public/leaderboard/leaderboard.json
+```
+Each run writes a results file with every answer and tool call. `--provider reference` runs a scripted solver that scores 100% (a check that the tasks and graders work, not a model). Runs make real, billed API calls: 22 agent conversations per model. Results go to the [leaderboard](https://peykan.ai/leaderboard/) via a pull request to `bench/results/` (see its README). Report the benchmark version (`0.1`) with any score.
+
+## 📚 Citation
+If you use Peykan or Peykan-Bench in research, please cite it; GitHub's *Cite this repository* button gives APA and BibTeX from [`CITATION.cff`](CITATION.cff).
+
 ## ⌨️ CLI Reference
 - `peykan simulate` – start ECU simulator using the configured DBC (bundled `vehicle.dbc` by default).
 - `peykan server [--host 127.0.0.1] [--port 6278] [--transport sse|streamable-http|stdio]` – run the MCP server.
-- `peykan demo [--host] [--port] [--transport]` – simulator + server in one process.
+- `peykan demo [--host] [--port] [--transport]` – simulator + server in one process (just the server on real hardware).
 - `peykan frames --seconds 1.0` – capture raw frames as JSON.
 - `peykan decode <id> <data> [--json]` – decode a single frame (table by default; `id` hex/decimal; `data` space-separated hex like `e8 03 a0 32`, or comma-separated decimal like `232,3,160,50`).
 - `peykan snapshot --seconds 1.0 [--json]` – latest value of every signal seen while listening.
@@ -311,6 +424,10 @@ Other MCP hosts work too: [Open WebUI](https://docs.openwebui.com/) can use Olla
 - `peykan replay <file> [--speed 1.0] [--loop]` – replay a log onto the bus.
 - `peykan record <file> [--seconds 30] [--simulate] [--fault <preset> --fault-at 10]` – record the bus to a log.
 - `peykan demo --log <file>` – serve a looping recording instead of the simulator.
+- `peykan elm327 check [port]` – connect to an ELM327 and report adapter, protocol, supported PIDs, codes, VIN.
+- `peykan elm327 emulate [--port 35000]` – a Wi-Fi ELM327 emulator in front of the simulator.
+- `peykan opendbc list [search]` / `peykan opendbc fetch <name>` – real-car DBCs from commaai/opendbc.
+- `peykan bench list` / `bench run --provider ... --model ...` / `bench leaderboard <files>` – Peykan-Bench.
 
 `server`/`demo`/`simulate` all print colorized logs (via `rich`) instead of raw text.
 
@@ -319,7 +436,10 @@ Env vars (prefix `PEYKAN_`):
 - `CAN_INTERFACE` (default `virtual`)
 - `CAN_CHANNEL` (default `bus0`)
 - `CAN_BITRATE` (unset) – passed to python-can for real adapters
-- `DBC_PATH` (default: the `vehicle.dbc` bundled with the package)
+- `DBC_PATH` (default: the `vehicle.dbc` bundled with the package; `opendbc:<name>` for an opendbc file)
+- `OPENDBC_REF` (default `master`) – opendbc branch, tag or commit to fetch from
+- `ELM327_BAUDRATE` (default `38400`), `ELM327_PROTOCOL` (default `auto`; `6`–`9` or `A`)
+- `OBD_POLL_PIDS` (default: a standard set on `elm327` when transmitting is allowed, else none), `OBD_POLL_INTERVAL_S` (default `1.0`)
 - `MCP_HOST` (default `127.0.0.1`) – interface the server listens on. The default only accepts connections from this machine, and the server rejects requests whose `Host` header isn't local (DNS-rebinding protection). Set `0.0.0.0` to accept connections from other machines; the tools have no authentication, so only do that on a trusted network or inside a container (the Dockerfile and compose file set it).
 - `MCP_PORT` (default `6278`)
 - `MCP_TRANSPORT` (default `sse`; also `streamable-http` (endpoint `/mcp`) or `stdio`)

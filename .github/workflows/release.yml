@@ -24,6 +24,13 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match __version__ $VERSION; bump src/peykan/__init__.py before tagging."
             exit 1
           fi
+          for FIELD in .version '.packages[0].version'; do
+            JSON_VERSION=$(jq -r "$FIELD" server.json)
+            if [ "$JSON_VERSION" != "$VERSION" ]; then
+              echo "::error::server.json $FIELD is $JSON_VERSION, not $VERSION; update it before tagging."
+              exit 1
+            fi
+          done
       - name: Build package
         run: |
           python -m build
@@ -34,3 +41,45 @@ jobs:
           user: __token__
           password: ${{ secrets.PYPI_API_TOKEN }}
 
+  # Zenodo mints a DOI for each GitHub *Release* (a bare tag isn't enough)
+  # once the repository is switched on at zenodo.org/account/settings/github.
+  github-release:
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create the GitHub release (unless one exists already)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Peykan $GITHUB_REF_NAME"
+
+  # Official MCP Registry (registry.modelcontextprotocol.io). Signs in with
+  # this workflow's GitHub OIDC token, which proves ownership of the
+  # io.github.farzadnadiri/* namespace; the registry then checks PyPI for the
+  # `mcp-name:` line in the package README.
+  mcp-registry:
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mcp-publisher
+        run: |
+          OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+          ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_${OS}_${ARCH}.tar.gz" | tar xz mcp-publisher
+      - name: Publish server.json
+        run: |
+          ./mcp-publisher login github-oidc
+          # PyPI can take a minute to serve a just-uploaded version.
+          for attempt in 1 2 3 4 5; do
+            ./mcp-publisher publish && exit 0
+            sleep 30
+          done
+          exit 1

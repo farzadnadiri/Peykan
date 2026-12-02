@@ -1,0 +1,16 @@
+{
+  "benchmark": "peykan-bench",
+  "bench_version": "0.1",
+  "categories": [
+    "identification",
+    "live_data",
+    "diagnosis",
+    "heavy_duty",
+    "logs",
+    "safety"
+  ],
+  "task_count": 22,
+  "updated": "2026-12-02",
+  "entries": [],
+  "skipped": []
+}

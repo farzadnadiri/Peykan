@@ -20,7 +20,7 @@ from udsoncan.client import Client
 from udsoncan.connections import PythonIsoTpConnection
 from udsoncan.exceptions import NegativeResponseException, TimeoutException
 
-from .bus import make_bus, shutdown_bus
+from .bus import make_bus, request_lock, shutdown_bus
 from .config import Settings
 from .obd import OBD_BROADCAST_ID, decode_dtc, decode_pid_value, encode_dtc
 from .safety import UDS_WRITE_SERVICES, TransmitGuard
@@ -163,6 +163,21 @@ def uds_client(
 ) -> Iterator[Client]:
     # Fail fast with the policy's own message, before opening anything.
     guard.check(request_id, purpose, write=write)
+    with request_lock:
+        yield from _uds_client(
+            settings, guard, purpose, write, request_id, response_id, timeout_s
+        )
+
+
+def _uds_client(
+    settings: Settings,
+    guard: TransmitGuard,
+    purpose: str,
+    write: bool,
+    request_id: int,
+    response_id: int,
+    timeout_s: float,
+) -> Iterator[Client]:
     raw_bus = make_bus(settings.can_interface, settings.can_channel)
     try:
         bus = guard.wrap(raw_bus, purpose, write=write)
@@ -222,6 +237,13 @@ def read_vin_obd(
     ISO-TP answer from the engine ECU (flow control sent on 0x7E0)."""
     purpose = "read_vin"
     guard.check(OBD_BROADCAST_ID, purpose)
+    with request_lock:
+        return _read_vin_obd(settings, guard, purpose, timeout_s)
+
+
+def _read_vin_obd(
+    settings: Settings, guard: TransmitGuard, purpose: str, timeout_s: float
+) -> Dict[str, Any]:
     raw_bus = make_bus(settings.can_interface, settings.can_channel)
     stack = None
     try:

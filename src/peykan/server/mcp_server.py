@@ -27,11 +27,12 @@ from ..diagnostics import (
 from ..diagnostics import (
     is_write_service as is_diag_write_service,
 )
-from ..obd import build_request, decode_response, parse_response, wait_for_response
+from ..obd import build_request, decode_response, parse_payload, receive_response
 from ..parsing import IntLike, parse_int
 from ..safety import OBD_WRITE_SERVICES, TransmitBlocked, TransmitGuard
 from ..simulator.faults import FAULT_ACK_ID, PRESETS, build_control_frame
 from .live_state import DEFAULT_HISTORY_WINDOW_S, LiveState
+from .obd_poller import ObdPoller, poll_pids
 from .prompts import SERVER_INSTRUCTIONS, register_prompts
 from .schemas import (
     DecodeResult,
@@ -90,6 +91,9 @@ def create_app() -> MCPServer:
     live_state.start()
     # Every frame a tool transmits goes through this (see safety.py).
     guard = TransmitGuard(settings)
+    pids = poll_pids(settings)
+    if pids:
+        ObdPoller(settings, guard, pids).start()
     replay: Dict[str, Optional[logs.LogReplayer]] = {"current": None}
 
     def _capped_duration(duration_s: float) -> float:
@@ -217,10 +221,15 @@ def create_app() -> MCPServer:
         pid: Optional[IntLike] = None,
         timeout_s: float = 2.0,
     ) -> ObdResponse:
-        """Send a standard OBD-II (SAE J1979) request (e.g. service=1, pid="0x0D"
-        for vehicle speed) and return the first ECU response, decoded where the
-        PID is one the simulator implements. `service` and `pid` may be integers
-        or hex strings."""
+        """Send a standard OBD-II (SAE J1979) request and return the first ECU
+        response, decoded. `service` and `pid` may be integers or hex strings.
+
+        Common requests: service=1 with pid "0x0C" engine RPM, "0x0D" speed,
+        "0x05" coolant temp, "0x04" engine load, "0x11" throttle, "0x2F" fuel
+        level, "0x42" battery voltage, "0x01" MIL status and DTC count;
+        pid "0x00"/"0x20"/"0x40" list which PIDs the car supports. service=3
+        reads stored trouble codes, service=7 pending ones, service=9 pid
+        "0x02" the VIN. Multi-frame replies are reassembled."""
         timeout_s = _capped_duration(timeout_s)
         raw_bus = make_bus(settings.can_interface, settings.can_channel)
         try:
@@ -228,21 +237,23 @@ def create_app() -> MCPServer:
             bus = guard.wrap(
                 raw_bus, "send_obd_request", write=service_id in OBD_WRITE_SERVICES
             )
-            arb_id, data = build_request(service_id, parse_int(pid) if pid is not None else None)
+            pid_id = parse_int(pid) if pid is not None else None
+            arb_id, data = build_request(service_id, pid_id)
             bus.send(can.Message(arbitration_id=arb_id, data=data, is_extended_id=False))
             # The bus also carries periodic ECU traffic: wait for the frame
             # that actually answers this request, not just the next one.
-            msg = wait_for_response(bus, service_id, timeout_s)
-            if not msg:
+            response = receive_response(bus, service_id, timeout_s, pid_id)
+            if not response:
                 return ObdResponse(status="timeout", message="No OBD-II response within timeout_s")
-            response_service, resp_pid, value_bytes = parse_response(msg.data)
+            msg, payload = response
+            response_service, resp_pid, value_bytes = parse_payload(payload)
             return ObdResponse(
                 status="success",
                 arbitration_id=hex(msg.arbitration_id),
                 response_service=response_service,
                 pid=resp_pid,
                 decoded=decode_response(response_service, resp_pid, value_bytes),
-                raw_data=list(msg.data),
+                raw_data=list(payload),
             )
         except TransmitBlocked as e:
             return ObdResponse(status="blocked", message=str(e))

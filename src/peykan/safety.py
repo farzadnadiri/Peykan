@@ -42,6 +42,10 @@ UDS_WRITE_SERVICES = {
 OBD_WRITE_SERVICES = {0x04, 0x08}  # clear DTCs, control on-board system
 
 TRANSMIT_LOG_SIZE = 200
+# Background traffic (the OBD poller's requests once a second): still
+# checked, and written to PEYKAN_TRANSMIT_LOG_PATH, but logged at DEBUG and
+# kept out of get_transmit_log's recent list, so tool traffic stays visible.
+ROUTINE_PURPOSES = {"obd_poll"}
 
 
 class TransmitBlocked(Exception):
@@ -114,10 +118,14 @@ class TransmitGuard:
             "sent": refusal is None,
             "blocked_reason": refusal,
         }
-        with self._lock:
-            self._records.append(entry)
+        routine = purpose in ROUTINE_PURPOSES
+        if not routine:
+            with self._lock:
+                self._records.append(entry)
         if refusal:
             logger.warning("TX blocked %s [%s]: %s", entry["arbitration_id"], purpose, refusal)
+        elif routine:
+            logger.debug("TX %s %s [%s]", entry["arbitration_id"], entry["data"], purpose)
         elif self.interface != "virtual":
             # On hardware every frame is worth a visible line; on the
             # simulator bus that would just be noise.
