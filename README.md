@@ -321,13 +321,14 @@ Point Peykan at a real adapter with `PEYKAN_CAN_INTERFACE`, `PEYKAN_CAN_CHANNEL`
 
 | Adapter | Interface | Channel example | Notes |
 |---|---|---|---|
+| ELM327 OBD-II dongle | `elm327` | `COM5`, `/dev/rfcomm0`, `socket://192.168.0.10:35000` | Diagnostics only; see [Your own car](#-your-own-car-elm327) |
 | Linux SocketCAN (incl. many USB adapters) | `socketcan` | `can0` | `sudo ip link set can0 up type can bitrate 500000`; bitrate is set on the link, not here |
 | PEAK PCAN-USB | `pcan` | `PCAN_USBBUS1` | Needs the PCAN-Basic driver |
 | Kvaser | `kvaser` | `0` | Needs Kvaser CANlib |
 | Vector | `vector` | `0` | Needs Vector XL driver; set the application config in Vector Hardware Config |
+| slcan (CANable, USBtin, ...) | `slcan` | `COM3` or `/dev/ttyACM0` | `pip install "peykan[serial]"` |
 | slcan (CANable, USBtin, ...) | `slcan` | `COM3` or `/dev/ttyACM0` | |
-| ELM327 OBD-II dongle | `elm327` | `COM5`, `/dev/rfcomm0`, `socket://192.168.0.10:35000` | Diagnostics only; see [Your own car](#-your-own-car-elm327) |
-
+| CSS Electronics CANsub | `cansub` | `aabbccdd-usb.local@1` | `pip install python-can-cansub` (USB or Ethernet) |
 ```bash
 PEYKAN_CAN_INTERFACE=pcan PEYKAN_CAN_CHANNEL=PCAN_USBBUS1 PEYKAN_CAN_BITRATE=500000 peykan server
 ```
