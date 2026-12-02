@@ -5,6 +5,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-02
+
 ### Added
 - **ELM327 OBD-II adapters** (`PEYKAN_CAN_INTERFACE=elm327`): Bluetooth, USB
   and Wi-Fi (`socket://host:port`) dongles as a python-can bus

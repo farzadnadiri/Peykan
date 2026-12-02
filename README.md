@@ -58,7 +58,7 @@ claude mcp add peykan -- uvx peykan demo --transport stdio
 }
 ```
 
-Then ask: *"What's the engine temperature?"*, *"Inject an overheat fault and diagnose it"*, *"Read the trouble codes."* With stdio there's no dashboard; run `peykan demo` (SSE on port 6278) when you want one. Releases from 0.3.0 are also published to the [official MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.farzadnadiri/peykan`, which MCP clients and directories read from.
+Then ask: *"What's the engine temperature?"*, *"Inject an overheat fault and diagnose it"*, *"Read the trouble codes."* With stdio there's no dashboard; run `peykan demo` (SSE on port 6278) when you want one. Releases from 0.3.2 are also published to the [official MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.farzadnadiri/peykan`, which MCP clients and directories read from.
 
 ## ✨ Highlights
 - **ELM327 support**: the cheap Bluetooth/USB/Wi-Fi OBD-II dongles work as a bus backend (`PEYKAN_CAN_INTERFACE=elm327`), with live-data polling, multi-frame ISO-TP (VIN, UDS) and an emulator for trying it without one.
